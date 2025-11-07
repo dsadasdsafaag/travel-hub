@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Japan Travel Hub (MVP)</title>
+  <!-- Leaflet CSS/JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-sA+e2rG3bZoZQ7wWlG03t6S0iQwYdwQwZ1bR0Xv+ZoM=" crossorigin="anonymous">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-VKUnQJ1n1JX8W3Uhfz6Y3Hh8P1w2l0S7xW0iT4JwS0I=" crossorigin="anonymous"></script>
+  <style>
+    html,body,#map { height: 100%; margin: 0; }
+    .toolbar { position: fixed; top: 10px; left: 10px; z-index: 1000; background: #fff; border-radius: 8px; padding: 6px 8px; box-shadow: 0 2px 10px rgba(0,0,0,.1);}
+    .toolbar button { margin: 2px; }
+    .legend { position: fixed; bottom: 12px; left: 10px; background: #fff; padding: 6px 8px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.1);}
+    .badge{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  </style>
+</head>
+<body>
+<div class="toolbar">
+  <button data-when="today">今日</button>
+  <button data-when="weekend">今週末</button>
+  <button data-when="nextweek">来週</button>
+  <button data-when="all">すべて</button>
+</div>
+<div id="map"></div>
+<div class="legend">
+  <div><span class="badge" style="background:#e74c3c"></span>体験</div>
+  <div><span class="badge" style="background:#2ecc71"></span>グルメ</div>
+  <div><span class="badge" style="background:#3498db"></span>宿</div>
+  <div style="margin-top:6px;font-size:12px;color:#555">
+    地図タイル：国土地理院（<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル一覧</a>）
+  </div>
+</div>
+
+<script>
+(async () => {
+  // 1) 地図
+  const map = L.map('map').setView([43.0618, 141.3545], 12); // 札幌
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/standard/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '地図タイル：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>'
+  }).addTo(map);
+
+  // 2) 祝日データ（今年/前後年も必要なら別APIを使用）
+  const holidays = await fetch('https://holidays-jp.github.io/api/v1/date.json').then(r=>r.json()).catch(()=> ({}));
+
+  // 3) デモ用データ（本番は /data/*.json からfetch）
+  const places = [
+    {name:'さっぽろテレビ塔 展望', lat:43.061, lng:141.357, cat:'experience', date:'2025-11-08', url:'#'},
+    {name:'すすきのラーメン', lat:43.055, lng:141.353, cat:'food',       date:'2025-11-07', url:'#'},
+    {name:'大通公園そばホテル', lat:43.060, lng:141.340, cat:'stay',       date:'2025-11-15', url:'#'}
+  ];
+
+  const catColor = {experience:'#e74c3c', food:'#2ecc71', stay:'#3498db'};
+
+  // 4) 日付ユーティリティ（JST）
+  const tz = 'Asia/Tokyo';
+  const toJST = d => new Date(new Date(d).toLocaleString('ja-JP',{timeZone:tz}));
+  const today = toJST(new Date());
+  const startOfDay = d => { const t=toJST(d); t.setHours(0,0,0,0); return t; };
+  const endOfDay   = d => { const t=toJST(d); t.setHours(23,59,59,999); return t; };
+
+  const getRange = (when) => {
+    const t = startOfDay(today);
+    const dow = t.getDay(); // 0=日
+    if (when==='today') return [startOfDay(t), endOfDay(t)];
+    if (when==='weekend') {
+      // 直近の土日（祝日はholidaysで別途マーキング）
+      const sat = new Date(t); sat.setDate(t.getDate() + ((6 - dow + 7)%7));
+      const sun = new Date(sat); sun.setDate(sat.getDate() + 1);
+      return [startOfDay(sat), endOfDay(sun)];
+    }
+    if (when==='nextweek') {
+      const nextMon = new Date(t); nextMon.setDate(t.getDate() + ((8 - dow)%7 || 7));
+      const nextSun = new Date(nextMon); nextSun.setDate(nextMon.getDate() + 6);
+      return [startOfDay(nextMon), endOfDay(nextSun)];
+    }
+    return [new Date('1970-01-01'), new Date('2999-12-31')]; // all
+  };
+
+  // 5) ピン描画（再描画用）
+  let layerGroup = L.layerGroup().addTo(map);
+  const draw = (when='all') => {
+    layerGroup.clearLayers();
+    const [s,e] = getRange(when);
+    places.forEach(p => {
+      const d = toJST(p.date);
+      if (d>=s && d<=e) {
+        const marker = L.circleMarker([p.lat, p.lng], {
+          radius:8, color:catColor[p.cat]||'#666', fillColor:catColor[p.cat]||'#666', fillOpacity:.9
+        }).addTo(layerGroup);
+        const isHoliday = holidays[p.date] ? ` 🎌${holidays[p.date]}` : '';
+        marker.bindPopup(`<b>${p.name}</b><br>${p.date}${isHoliday}<br><a href="${p.url}" target="_blank" rel="noopener">予約/詳細</a>`);
+      }
+    });
+  };
+  draw('all');
+
+  // 6) フィルタボタン
+  document.querySelectorAll('.toolbar button').forEach(btn=>{
+    btn.addEventListener('click', e => draw(e.target.dataset.when));
+  });
+})();
+</script>
+</body>
+</html>
